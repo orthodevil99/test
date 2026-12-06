@@ -1,0 +1,122 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SentinelTrace — Device Check-In</title>
+  <script src="https://cdn.tailwindcss.com/3.4.17"></script>
+</head>
+<body class="flex min-h-screen items-center justify-center bg-[#070b14] p-4 text-slate-200 font-sans">
+  <div class="w-full max-w-md rounded-2xl border border-slate-800 bg-[#0c1220] p-6 shadow-2xl">
+    <div class="flex items-center gap-3">
+      <div class="flex h-10 w-10 items-center justify-center rounded-xl bg-sky-500/15 text-sky-400 ring-1 ring-sky-500/30">
+        <svg class="h-5 w-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M12 11c0 3.517-1.009 6.799-2.753 9.571m-3.44-2.04l.054-.09A13.916 13.916 0 008 11a4 4 0 118 0c0 1.017-.07 2.019-.203 3m-2.118 6.844A21.88 21.88 0 0015.171 17m3.839 1.132c.645-2.266.99-4.659.99-7.132A8 8 0 008 4.07M3 15.364c.64-1.319 1-2.8 1-4.364 0-1.457.39-2.823 1.07-4"/></svg>
+      </div>
+      <div>
+        <h1 class="text-base font-semibold text-white">SentinelTrace Device Probe</h1>
+        <p id="status" class="text-xs text-sky-400">Collecting device fingerprint &amp; sending to server...</p>
+      </div>
+    </div>
+    <div id="details" class="mt-5 space-y-2 rounded-xl border border-slate-800 bg-[#070b14] p-4 font-mono text-xs text-slate-300"></div>
+    <div class="mt-4 flex gap-2">
+      <button id="btn-rescan" class="flex-1 rounded-lg bg-sky-500 px-3 py-2 text-xs font-semibold text-slate-950 hover:bg-sky-400">Send Another Ping</button>
+      <a href="/" class="rounded-lg border border-slate-700 px-3 py-2 text-xs font-medium text-slate-300 hover:bg-slate-800">Open Dashboard</a>
+    </div>
+  </div>
+  <script>
+    async function sha256Hex(str) {
+      if (window.crypto && window.crypto.subtle) {
+        const buf = new TextEncoder().encode(str);
+        const hash = await window.crypto.subtle.digest('SHA-256', buf);
+        return Array.from(new Uint8Array(hash)).map(b => b.toString(16).padStart(2, '0')).join('');
+      }
+      let h = 2166136261;
+      for (let i = 0; i < str.length; i++) { h ^= str.charCodeAt(i); h += (h << 1) + (h << 4) + (h << 7) + (h << 8) + (h << 24); }
+      return (h >>> 0).toString(16).padStart(8, '0');
+    }
+
+    function getCanvasSig() {
+      try {
+        const c = document.createElement('canvas'); c.width = 240; c.height = 48;
+        const ctx = c.getContext('2d'); ctx.font = '14px Arial'; ctx.fillStyle = '#0ea5e9';
+        ctx.fillRect(10, 8, 90, 22); ctx.fillStyle = '#fff'; ctx.fillText('SentinelTrace#FP', 14, 12);
+        return c.toDataURL().slice(-48);
+      } catch (e) { return 'blocked'; }
+    }
+
+    function getWebGLRenderer() {
+      try {
+        const c = document.createElement('canvas');
+        const gl = c.getContext('webgl') || c.getContext('experimental-webgl');
+        if (!gl) return 'Unavailable';
+        const dbg = gl.getExtension('WEBGL_debug_renderer_info');
+        return dbg ? gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER);
+      } catch (e) { return 'Blocked'; }
+    }
+
+    function parseUA(ua) {
+      let os = /Windows NT 10/i.test(ua) ? 'Windows 10/11' : /Mac OS X/i.test(ua) ? 'macOS' : /Android/i.test(ua) ? 'Android' : /iPhone|iPad|iOS/i.test(ua) ? 'iOS' : /Linux/i.test(ua) ? 'Linux' : 'Unknown OS';
+      let browser = /Edg\//i.test(ua) ? 'Edge' : /Chrome\//i.test(ua) ? 'Chrome' : /Firefox\//i.test(ua) ? 'Firefox' : /Safari\//i.test(ua) ? 'Safari' : 'Unknown';
+      let deviceType = /Mobi|Android|iPhone/i.test(ua) ? 'Mobile' : /iPad|Tablet/i.test(ua) ? 'Tablet' : 'Desktop';
+      return { os, browser, deviceType };
+    }
+
+    async function sendTelemetry() {
+      const statusEl = document.getElementById('status');
+      const detailsEl = document.getElementById('details');
+      statusEl.textContent = 'Collecting fingerprint...';
+      const ua = navigator.userAgent || '';
+      const parsed = parseUA(ua);
+      const webgl = getWebGLRenderer();
+      const canvasSig = getCanvasSig();
+      const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+      const conn = navigator.connection || navigator.mozConnection || navigator.webkitConnection;
+      const raw = [ua, navigator.platform || '', `${screen.width}x${screen.height}x${screen.colorDepth}`, navigator.hardwareConcurrency || 0, navigator.deviceMemory || 0, tz, webgl, canvasSig].join('|');
+      const hash = await sha256Hex(raw);
+      const deviceId = 'fp_' + hash.slice(0, 16);
+      let persistentId = null;
+      try {
+        persistentId = localStorage.getItem('sentinel_trace_persistent_device_id');
+        if (!persistentId) { persistentId = 'dev_' + hash.slice(16, 28); localStorage.setItem('sentinel_trace_persistent_device_id', persistentId); }
+      } catch (e) { persistentId = 'dev_' + hash.slice(16, 28); }
+
+      const payload = {
+        deviceId,
+        persistentId,
+        os: parsed.os,
+        browser: parsed.browser,
+        deviceType: parsed.deviceType,
+        screen: `${screen.width}×${screen.height} (@${window.devicePixelRatio || 1}x)`,
+        cores: String(navigator.hardwareConcurrency || 'N/A'),
+        memory: navigator.deviceMemory ? `${navigator.deviceMemory} GB` : 'N/A',
+        timezone: tz,
+        language: navigator.language || 'en-US',
+        network: conn ? `${conn.effectiveType || 'unknown'} (${conn.downlink || '?'} Mbps)` : 'Standard',
+        webglRenderer: String(webgl),
+        canvasHash: canvasSig.slice(0, 16),
+        page: location.pathname,
+        referrer: document.referrer || 'Direct',
+      };
+
+      const res = await fetch('/api/collect', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      const data = await res.json();
+      statusEl.textContent = 'Recorded on server!';
+      statusEl.className = 'text-xs text-emerald-400';
+      detailsEl.innerHTML = `
+        <div><span class="text-slate-500">IP:</span> ${data.ip}</div>
+        <div><span class="text-slate-500">Location:</span> ${data.city}, ${data.countryCode}</div>
+        <div><span class="text-slate-500">Device ID:</span> ${deviceId}</div>
+        <div><span class="text-slate-500">OS/Browser:</span> ${parsed.os} · ${parsed.browser} (${parsed.deviceType})</div>
+        <div><span class="text-slate-500">Risk Level:</span> ${data.riskLevel.toUpperCase()}</div>
+      `;
+    }
+
+    document.getElementById('btn-rescan').addEventListener('click', sendTelemetry);
+    window.addEventListener('load', sendTelemetry);
+  </script>
+</body>
+</html>

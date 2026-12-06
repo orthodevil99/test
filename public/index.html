@@ -1,0 +1,384 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SentinelTrace — Live IP, Location &amp; Device Telemetry</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
+  <script src="https://cdn.tailwindcss.com/3.4.17"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+  <script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          fontFamily: { sans: ['Inter', 'system-ui', 'sans-serif'], mono: ['JetBrains Mono', 'monospace'] },
+          colors: { surface: { 950: '#070b14', 900: '#0c1220', 800: '#131c31', 700: '#1c2842' } },
+        },
+      },
+    };
+  </script>
+  <style>
+    body { font-family: 'Inter', system-ui, sans-serif; background-color: #070b14; color: #e2e8f0; }
+    .glass-card { background: rgba(19, 28, 49, 0.72); border: 1px solid rgba(148, 163, 184, 0.14); backdrop-filter: blur(12px); }
+    @keyframes pulse-dot { 0%, 100% { opacity: 1; transform: scale(1); } 50% { opacity: 0.45; transform: scale(0.85); } }
+    .live-dot { animation: pulse-dot 2s cubic-bezier(0.4, 0, 0.6, 1) infinite; }
+  </style>
+</head>
+<body class="min-h-screen antialiased">
+  <header class="sticky top-0 z-30 border-b border-slate-800/80 bg-surface-950/90 backdrop-blur-md">
+    <div class="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-6">
+      <div class="flex items-center gap-3">
+        <div class="flex h-9 w-9 items-center justify-center rounded-lg bg-sky-500/15 text-sky-400 ring-1 ring-sky-500/30">
+          <i data-lucide="radar" class="h-5 w-5"></i>
+        </div>
+        <div>
+          <div class="flex items-center gap-2">
+            <h1 class="text-base font-semibold text-white sm:text-lg">SentinelTrace Live</h1>
+            <span class="inline-flex items-center gap-1.5 rounded-full bg-emerald-500/10 px-2 py-0.5 text-[11px] font-medium text-emerald-400 ring-1 ring-emerald-500/25">
+              <span class="h-1.5 w-1.5 rounded-full bg-emerald-400 live-dot"></span>
+              SQLite Backend Connected
+            </span>
+          </div>
+          <p class="hidden text-xs text-slate-400 sm:block">Multi-Device IP, Geo-Location &amp; Device Fingerprinting Console (Auto-refreshes every 5s)</p>
+        </div>
+      </div>
+
+      <div class="flex flex-wrap items-center gap-2">
+        <button id="btn-record-self" class="inline-flex items-center gap-1.5 rounded-lg bg-sky-500 px-3 py-1.5 text-xs font-semibold text-slate-950 hover:bg-sky-400">
+          <i data-lucide="fingerprint" class="h-3.5 w-3.5"></i>
+          <span>Record This Device</span>
+        </button>
+        <a href="/track" target="_blank" class="inline-flex items-center gap-1.5 rounded-lg bg-surface-800 px-3 py-1.5 text-xs font-medium text-slate-200 ring-1 ring-slate-700 hover:bg-surface-700">
+          <i data-lucide="smartphone" class="h-3.5 w-3.5 text-emerald-400"></i>
+          <span>/track Probe Page</span>
+        </a>
+        <a href="/api/export.csv" class="inline-flex items-center gap-1.5 rounded-lg bg-surface-800 px-3 py-1.5 text-xs font-medium text-slate-200 ring-1 ring-slate-700 hover:bg-surface-700">
+          <i data-lucide="download" class="h-3.5 w-3.5 text-slate-400"></i>
+          <span class="hidden sm:inline">Export CSV</span>
+        </a>
+      </div>
+    </div>
+
+    <div class="mx-auto flex max-w-7xl items-center justify-between gap-4 border-t border-slate-800/60 px-4 sm:px-6">
+      <nav class="flex gap-1 overflow-x-auto py-1.5">
+        <button data-tab="overview" class="tab-btn rounded-md px-3 py-1.5 text-xs font-medium bg-sky-500/15 text-sky-300">Overview &amp; Live Log</button>
+        <button data-tab="blocklist" class="tab-btn rounded-md px-3 py-1.5 text-xs font-medium text-slate-400 hover:text-slate-200">
+          Security &amp; Blocklist <span id="blocklist-badge" class="ml-1 rounded-full bg-rose-500/20 px-1.5 py-0.5 text-[10px] text-rose-300">0</span>
+        </button>
+      </nav>
+      <label class="hidden cursor-pointer items-center gap-2 text-xs text-slate-400 md:flex">
+        <input id="toggle-anonymize" type="checkbox" class="h-3.5 w-3.5 rounded border-slate-600 bg-surface-900 text-sky-500" />
+        <span>GDPR IP Masking</span>
+      </label>
+    </div>
+  </header>
+
+  <main class="mx-auto max-w-7xl space-y-6 px-4 py-6 sm:px-6">
+    <section id="tab-overview" class="space-y-6">
+      <div class="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        <div class="glass-card rounded-xl p-4">
+          <div class="text-xs font-medium uppercase tracking-wider text-slate-400">Total Recorded Visits</div>
+          <div id="kpi-total-visits" class="mt-2 text-2xl font-bold text-white">0</div>
+        </div>
+        <div class="glass-card rounded-xl p-4">
+          <div class="text-xs font-medium uppercase tracking-wider text-slate-400">Unique Device IDs</div>
+          <div id="kpi-unique-devices" class="mt-2 text-2xl font-bold text-white">0</div>
+        </div>
+        <div class="glass-card rounded-xl p-4">
+          <div class="text-xs font-medium uppercase tracking-wider text-slate-400">Unique IP Addresses</div>
+          <div id="kpi-unique-ips" class="mt-2 text-2xl font-bold text-white">0</div>
+        </div>
+        <div class="glass-card rounded-xl p-4">
+          <div class="text-xs font-medium uppercase tracking-wider text-slate-400">High-Risk / Flagged</div>
+          <div id="kpi-high-risk" class="mt-2 text-2xl font-bold text-rose-400">0</div>
+        </div>
+      </div>
+
+      <div class="grid grid-cols-1 gap-4 lg:grid-cols-3">
+        <div class="glass-card rounded-xl p-4 lg:col-span-2">
+          <h2 class="mb-3 text-sm font-semibold text-white">Visitor Traffic &amp; Risk Events</h2>
+          <div class="relative h-64"><canvas id="trafficChart"></canvas></div>
+        </div>
+        <div class="glass-card rounded-xl p-4">
+          <h2 class="mb-3 text-sm font-semibold text-white">OS Breakdown</h2>
+          <div class="relative h-64"><canvas id="deviceChart"></canvas></div>
+        </div>
+      </div>
+
+      <div class="glass-card rounded-xl">
+        <div class="flex flex-col gap-3 border-b border-slate-800/80 p-4 sm:flex-row sm:items-center sm:justify-between">
+          <div>
+            <h2 class="text-sm font-semibold text-white">Live Multi-Device Audit Log</h2>
+            <p class="text-xs text-slate-400">Open <span class="font-mono text-sky-300">/track</span> on your phone or another PC on the same network (or via ngrok) to watch visits appear here live</p>
+          </div>
+          <div class="flex flex-wrap items-center gap-2">
+            <input id="filter-search" type="text" placeholder="Search IP, city, device ID..." class="rounded-lg border border-slate-700 bg-surface-900 px-3 py-1.5 text-xs text-slate-200 placeholder-slate-500 focus:border-sky-500 focus:outline-none" />
+            <select id="filter-risk" class="rounded-lg border border-slate-700 bg-surface-900 px-2.5 py-1.5 text-xs text-slate-200">
+              <option value="all">All Risk Levels</option>
+              <option value="low">Low</option>
+              <option value="medium">Medium</option>
+              <option value="high">High</option>
+            </select>
+            <button id="btn-clear-logs" class="rounded-lg border border-slate-700 bg-surface-900 px-2.5 py-1.5 text-xs text-slate-400 hover:text-rose-300">Clear</button>
+          </div>
+        </div>
+        <div class="overflow-x-auto">
+          <table class="w-full text-left text-xs">
+            <thead class="border-b border-slate-800 bg-surface-900/60 text-[11px] uppercase tracking-wider text-slate-400">
+              <tr>
+                <th class="px-4 py-3">Timestamp</th>
+                <th class="px-4 py-3">IP Address</th>
+                <th class="px-4 py-3">Location &amp; ISP</th>
+                <th class="px-4 py-3">Device ID</th>
+                <th class="px-4 py-3">Device / Browser</th>
+                <th class="px-4 py-3">Page</th>
+                <th class="px-4 py-3">Risk</th>
+                <th class="px-4 py-3 text-right">Action</th>
+              </tr>
+            </thead>
+            <tbody id="visitor-table-body" class="divide-y divide-slate-800/60"></tbody>
+          </table>
+        </div>
+        <div id="empty-state" class="hidden py-10 text-center text-xs text-slate-400">No visits recorded yet. Click "Record This Device" or open /track on another device.</div>
+      </div>
+    </section>
+
+    <section id="tab-blocklist" class="hidden space-y-6">
+      <div class="grid grid-cols-1 gap-6 lg:grid-cols-2">
+        <div class="glass-card rounded-xl p-5">
+          <h2 class="text-sm font-semibold text-white">Add Rule to Blocklist</h2>
+          <form id="blocklist-form" class="mt-4 flex flex-col gap-3 sm:flex-row">
+            <select id="block-type" class="rounded-lg border border-slate-700 bg-surface-900 px-3 py-2 text-xs text-slate-200">
+              <option value="ip">IP Address</option>
+              <option value="device">Device ID</option>
+            </select>
+            <input id="block-value" type="text" required placeholder="IP or fp_..." class="flex-1 rounded-lg border border-slate-700 bg-surface-900 px-3 py-2 font-mono text-xs text-slate-200" />
+            <button type="submit" class="rounded-lg bg-rose-500 px-4 py-2 text-xs font-semibold text-white hover:bg-rose-400">Block</button>
+          </form>
+        </div>
+        <div class="glass-card rounded-xl p-5">
+          <h2 class="text-sm font-semibold text-white">Active Blocklist Rules</h2>
+          <div id="blocklist-items" class="mt-4 space-y-2"></div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <div id="detail-modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-black/70 p-4 backdrop-blur-sm">
+    <div class="glass-card max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-2xl p-5 shadow-2xl">
+      <div class="flex items-start justify-between border-b border-slate-800 pb-3">
+        <div>
+          <h3 class="text-base font-semibold text-white">Visitor Telemetry Record</h3>
+          <p id="modal-subtitle" class="font-mono text-xs text-slate-400"></p>
+        </div>
+        <button id="btn-close-modal" class="rounded-lg p-1 text-slate-400 hover:text-white"><i data-lucide="x" class="h-5 w-5"></i></button>
+      </div>
+      <div id="modal-content" class="mt-4 space-y-4 text-xs"></div>
+    </div>
+  </div>
+
+  <div id="toast-container" class="fixed bottom-4 right-4 z-50 flex flex-col gap-2"></div>
+
+  <script>
+    let visits = [];
+    let blocklist = [];
+    let trafficChartInstance = null;
+    let deviceChartInstance = null;
+
+    function showToast(msg, type = 'info') {
+      const c = document.getElementById('toast-container');
+      const el = document.createElement('div');
+      el.className = 'rounded-lg border border-sky-500/40 bg-surface-800 px-3.5 py-2 text-xs text-sky-200 shadow-lg';
+      el.textContent = msg;
+      c.appendChild(el);
+      setTimeout(() => el.remove(), 3000);
+    }
+
+    function maskIp(ip) {
+      if (!document.getElementById('toggle-anonymize').checked) return ip;
+      if (ip && ip.includes('.')) { const p = ip.split('.'); return `${p[0]}.${p[1]}.xxx.xxx`; }
+      return ip;
+    }
+
+    async function sha256Hex(str) {
+      if (window.crypto && window.crypto.subtle) {
+        const buf = new TextEncoder().encode(str);
+        const hash = await window.crypto.subtle.digest('SHA-256', buf);
+        return Array.from(new Uint8Array(hash)).map(b => b.toString(16).padStart(2, '0')).join('');
+      }
+      return String(str.length) + 'fallback';
+    }
+
+    async function sendSelfVisit() {
+      const ua = navigator.userAgent || '';
+      const os = /Windows NT 10/i.test(ua) ? 'Windows 10/11' : /Mac OS X/i.test(ua) ? 'macOS' : /Android/i.test(ua) ? 'Android' : /iPhone|iPad|iOS/i.test(ua) ? 'iOS' : /Linux/i.test(ua) ? 'Linux' : 'Unknown OS';
+      const browser = /Edg\//i.test(ua) ? 'Edge' : /Chrome\//i.test(ua) ? 'Chrome' : /Firefox\//i.test(ua) ? 'Firefox' : /Safari\//i.test(ua) ? 'Safari' : 'Unknown';
+      const deviceType = /Mobi|Android|iPhone/i.test(ua) ? 'Mobile' : /iPad|Tablet/i.test(ua) ? 'Tablet' : 'Desktop';
+      const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+      const c = document.createElement('canvas'); c.width = 240; c.height = 48;
+      const ctx = c.getContext('2d'); ctx.font = '14px Arial'; ctx.fillText('SentinelTrace', 10, 20);
+      const canvasSig = c.toDataURL().slice(-48);
+      const gl = c.getContext('webgl');
+      const dbg = gl ? gl.getExtension('WEBGL_debug_renderer_info') : null;
+      const webgl = dbg ? gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) : 'Standard';
+      const raw = [ua, `${screen.width}x${screen.height}`, navigator.hardwareConcurrency || 0, tz, webgl, canvasSig].join('|');
+      const hash = await sha256Hex(raw);
+      const deviceId = 'fp_' + hash.slice(0, 16);
+      let persistentId = localStorage.getItem('sentinel_trace_persistent_device_id');
+      if (!persistentId) { persistentId = 'dev_' + hash.slice(16, 28); localStorage.setItem('sentinel_trace_persistent_device_id', persistentId); }
+
+      await fetch('/api/collect', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          deviceId, persistentId, os, browser, deviceType,
+          screen: `${screen.width}×${screen.height} (@${window.devicePixelRatio || 1}x)`,
+          cores: String(navigator.hardwareConcurrency || 'N/A'),
+          memory: navigator.deviceMemory ? `${navigator.deviceMemory} GB` : 'N/A',
+          timezone: tz, language: navigator.language || 'en-US',
+          network: navigator.connection ? `${navigator.connection.effectiveType} (${navigator.connection.downlink} Mbps)` : 'Standard',
+          webglRenderer: String(webgl), canvasHash: canvasSig.slice(0, 16),
+          page: location.pathname, referrer: document.referrer || 'Direct',
+        }),
+      });
+      await loadFromServer();
+      showToast('Recorded visit to SQLite backend');
+    }
+
+    async function loadFromServer() {
+      const [vRes, bRes] = await Promise.all([fetch('/api/visits'), fetch('/api/blocklist')]);
+      visits = await vRes.json();
+      blocklist = await bRes.json();
+      renderAll();
+    }
+
+    function renderAll() {
+      const q = document.getElementById('filter-search').value.trim().toLowerCase();
+      const risk = document.getElementById('filter-risk').value;
+      const filtered = visits.filter(v => {
+        if (risk !== 'all' && v.riskLevel !== risk) return false;
+        if (!q) return true;
+        return [v.ip, v.city, v.country, v.isp, v.deviceId, v.os, v.browser].join(' ').toLowerCase().includes(q);
+      });
+
+      document.getElementById('kpi-total-visits').textContent = visits.length;
+      document.getElementById('kpi-unique-devices').textContent = new Set(visits.map(v => v.deviceId)).size;
+      document.getElementById('kpi-unique-ips').textContent = new Set(visits.map(v => v.ip)).size;
+      document.getElementById('kpi-high-risk').textContent = visits.filter(v => v.riskLevel === 'high').length;
+      document.getElementById('blocklist-badge').textContent = blocklist.length;
+
+      const tbody = document.getElementById('visitor-table-body');
+      const empty = document.getElementById('empty-state');
+      tbody.innerHTML = '';
+      empty.classList.toggle('hidden', filtered.length > 0);
+
+      const badge = { low: 'bg-emerald-500/10 text-emerald-400', medium: 'bg-amber-500/10 text-amber-400', high: 'bg-rose-500/10 text-rose-400' };
+      filtered.forEach(v => {
+        const tr = document.createElement('tr');
+        tr.className = 'cursor-pointer hover:bg-surface-800/70';
+        tr.innerHTML = `
+          <td class="px-4 py-3 font-mono text-[11px] text-slate-400">${new Date(v.timestamp).toLocaleTimeString()}</td>
+          <td class="px-4 py-3 font-mono text-slate-200">${maskIp(v.ip)}</td>
+          <td class="px-4 py-3"><div>${v.city}, ${v.countryCode}</div><div class="text-[11px] text-slate-400">${v.isp}</div></td>
+          <td class="px-4 py-3 font-mono text-[11px] text-indigo-300">${v.deviceId}</td>
+          <td class="px-4 py-3"><div>${v.os} · ${v.browser}</div><div class="text-[11px] text-slate-400">${v.deviceType} · ${v.screen || ''}</div></td>
+          <td class="px-4 py-3 font-mono text-[11px] text-slate-300">${v.page}</td>
+          <td class="px-4 py-3"><span class="rounded-full px-2 py-0.5 text-[11px] ${badge[v.riskLevel]}">${v.riskLevel.toUpperCase()} (${v.riskScore})</span></td>
+          <td class="px-4 py-3 text-right"><button class="rounded bg-surface-900 px-2.5 py-1 text-[11px] text-sky-300 ring-1 ring-slate-700">Inspect</button></td>
+        `;
+        tr.onclick = () => openModal(v);
+        tbody.appendChild(tr);
+      });
+
+      const blContainer = document.getElementById('blocklist-items');
+      blContainer.innerHTML = blocklist.length ? blocklist.map(r => `
+        <div class="flex items-center justify-between rounded-lg border border-slate-800 bg-surface-900/70 px-3 py-2 text-xs">
+          <div><span class="rounded bg-rose-500/15 px-1.5 py-0.5 text-[10px] uppercase text-rose-300">${r.type}</span> <span class="ml-2 font-mono">${r.value}</span></div>
+          <button onclick="deleteRule('${r.id}')" class="text-slate-400 hover:text-rose-400">Remove</button>
+        </div>
+      `).join('') : '<p class="text-xs text-slate-500">No blocked rules.</p>';
+
+      renderCharts();
+    }
+
+    function renderCharts() {
+      const now = Date.now();
+      const labels = [], totals = [0,0,0,0,0,0], risks = [0,0,0,0,0,0];
+      for (let i = 5; i >= 0; i--) labels.push(new Date(now - i * 3600000).getHours().toString().padStart(2, '0') + ':00');
+      visits.forEach(v => {
+        const idx = 5 - Math.min(5, Math.max(0, Math.floor((now - new Date(v.timestamp).getTime()) / 3600000)));
+        totals[idx]++; if (v.riskLevel !== 'low') risks[idx]++;
+      });
+      if (trafficChartInstance) trafficChartInstance.destroy();
+      trafficChartInstance = new Chart(document.getElementById('trafficChart'), {
+        type: 'bar',
+        data: { labels, datasets: [{ label: 'Total', data: totals, backgroundColor: 'rgba(56,189,248,0.7)', borderRadius: 6 }, { label: 'Risk', data: risks, backgroundColor: 'rgba(244,63,94,0.75)', borderRadius: 6 }] },
+        options: { responsive: true, maintainAspectRatio: false, scales: { y: { beginAtZero: true, ticks: { stepSize: 1 } } } },
+      });
+      const osCounts = {}; visits.forEach(v => { osCounts[v.os] = (osCounts[v.os] || 0) + 1; });
+      if (deviceChartInstance) deviceChartInstance.destroy();
+      deviceChartInstance = new Chart(document.getElementById('deviceChart'), {
+        type: 'doughnut',
+        data: { labels: Object.keys(osCounts), datasets: [{ data: Object.values(osCounts), backgroundColor: ['#38bdf8','#818cf8','#10b981','#f59e0b','#f43f5e'], borderWidth: 0 }] },
+        options: { responsive: true, maintainAspectRatio: false, cutout: '65%' },
+      });
+    }
+
+    function openModal(v) {
+      document.getElementById('modal-subtitle').textContent = `${v.id} · ${v.timestamp}`;
+      document.getElementById('modal-content').innerHTML = `
+        <pre class="max-h-72 overflow-auto rounded-lg border border-slate-800 bg-surface-950 p-3 font-mono text-[11px] text-emerald-300">${JSON.stringify(v, null, 2)}</pre>
+        <div class="flex justify-end gap-2">
+          <button onclick="addRule('ip','${v.ip}')" class="rounded-lg bg-rose-500/20 px-3 py-1.5 text-rose-300">Block IP</button>
+          <button onclick="addRule('device','${v.deviceId}')" class="rounded-lg bg-amber-500/20 px-3 py-1.5 text-amber-300">Block Device ID</button>
+        </div>
+      `;
+      document.getElementById('detail-modal').classList.remove('hidden');
+      document.getElementById('detail-modal').classList.add('flex');
+    }
+
+    async function addRule(type, value) {
+      await fetch('/api/blocklist', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ type, value }) });
+      document.getElementById('detail-modal').classList.add('hidden');
+      await loadFromServer();
+      showToast(`Blocked ${type}: ${value}`);
+    }
+
+    async function deleteRule(id) {
+      await fetch(`/api/blocklist/${id}`, { method: 'DELETE' });
+      await loadFromServer();
+      showToast('Rule removed');
+    }
+
+    document.querySelectorAll('.tab-btn').forEach(btn => {
+      btn.onclick = () => {
+        const t = btn.getAttribute('data-tab');
+        document.getElementById('tab-overview').classList.toggle('hidden', t !== 'overview');
+        document.getElementById('tab-blocklist').classList.toggle('hidden', t !== 'blocklist');
+      };
+    });
+
+    document.getElementById('btn-record-self').onclick = sendSelfVisit;
+    document.getElementById('filter-search').oninput = renderAll;
+    document.getElementById('filter-risk').onchange = renderAll;
+    document.getElementById('toggle-anonymize').onchange = renderAll;
+    document.getElementById('btn-clear-logs').onclick = async () => { await fetch('/api/visits', { method: 'DELETE' }); await loadFromServer(); };
+    document.getElementById('btn-close-modal').onclick = () => document.getElementById('detail-modal').classList.add('hidden');
+    document.getElementById('blocklist-form').onsubmit = async (e) => {
+      e.preventDefault();
+      await addRule(document.getElementById('block-type').value, document.getElementById('block-value').value);
+      document.getElementById('block-value').value = '';
+    };
+
+    window.addEventListener('load', async () => {
+      if (window.lucide) lucide.createIcons();
+      await loadFromServer();
+      setInterval(loadFromServer, 5000);
+    });
+  </script>
+</body>
+</html>
