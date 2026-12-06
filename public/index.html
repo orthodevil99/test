@@ -36,14 +36,14 @@
           <i data-lucide="radar" class="h-5 w-5"></i>
         </div>
         <div>
-          <div class="flex items-center gap-2">
+          <div class="flex flex-wrap items-center gap-2">
             <h1 class="text-base font-semibold text-white sm:text-lg">SentinelTrace Live</h1>
-            <span class="inline-flex items-center gap-1.5 rounded-full bg-emerald-500/10 px-2 py-0.5 text-[11px] font-medium text-emerald-400 ring-1 ring-emerald-500/25">
-              <span class="h-1.5 w-1.5 rounded-full bg-emerald-400 live-dot"></span>
-              SQLite Backend Connected
+            <span id="status-badge" class="inline-flex items-center gap-1.5 rounded-full bg-slate-800 px-2.5 py-0.5 text-[11px] font-medium text-slate-300 ring-1 ring-slate-700">
+              <span class="h-1.5 w-1.5 rounded-full bg-sky-400 live-dot"></span>
+              Connecting to API...
             </span>
           </div>
-          <p class="hidden text-xs text-slate-400 sm:block">Multi-Device IP, Geo-Location &amp; Device Fingerprinting Console (Auto-refreshes every 5s)</p>
+          <p class="hidden text-xs text-slate-400 sm:block">Vercel Serverless IP, Geo-Location &amp; Device Fingerprinting Console (Auto-refreshes every 5s)</p>
         </div>
       </div>
 
@@ -56,7 +56,7 @@
           <i data-lucide="smartphone" class="h-3.5 w-3.5 text-emerald-400"></i>
           <span>/track Probe Page</span>
         </a>
-        <a href="/api/export.csv" class="inline-flex items-center gap-1.5 rounded-lg bg-surface-800 px-3 py-1.5 text-xs font-medium text-slate-200 ring-1 ring-slate-700 hover:bg-surface-700">
+        <a href="/api/export" class="inline-flex items-center gap-1.5 rounded-lg bg-surface-800 px-3 py-1.5 text-xs font-medium text-slate-200 ring-1 ring-slate-700 hover:bg-surface-700">
           <i data-lucide="download" class="h-3.5 w-3.5 text-slate-400"></i>
           <span class="hidden sm:inline">Export CSV</span>
         </a>
@@ -78,6 +78,15 @@
   </header>
 
   <main class="mx-auto max-w-7xl space-y-6 px-4 py-6 sm:px-6">
+    <!-- Storage Warning Banner (shown only if Redis is not connected) -->
+    <div id="storage-warning" class="hidden rounded-xl border border-amber-500/35 bg-amber-500/10 p-3.5 text-xs text-amber-200">
+      <strong class="font-semibold text-amber-100">Temporary Storage Active:</strong>
+      Vercel Serverless functions don't share local <code class="rounded bg-black/30 px-1">/tmp</code> memory across different devices. To sync visits across your PC and phones permanently, go to your Vercel project <strong>Storage → Create → Upstash Redis</strong>, connect it, and redeploy.
+    </div>
+
+    <!-- Error Banner -->
+    <div id="error-banner" class="hidden rounded-xl border border-rose-500/40 bg-rose-500/10 p-3.5 text-xs text-rose-200"></div>
+
     <section id="tab-overview" class="space-y-6">
       <div class="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <div class="glass-card rounded-xl p-4">
@@ -113,7 +122,7 @@
         <div class="flex flex-col gap-3 border-b border-slate-800/80 p-4 sm:flex-row sm:items-center sm:justify-between">
           <div>
             <h2 class="text-sm font-semibold text-white">Live Multi-Device Audit Log</h2>
-            <p class="text-xs text-slate-400">Open <span class="font-mono text-sky-300">/track</span> on your phone or another PC on the same network (or via ngrok) to watch visits appear here live</p>
+            <p class="text-xs text-slate-400">Open <span class="font-mono text-sky-300">/track</span> on your phone or another PC to watch visits appear here live</p>
           </div>
           <div class="flex flex-wrap items-center gap-2">
             <input id="filter-search" type="text" placeholder="Search IP, city, device ID..." class="rounded-lg border border-slate-700 bg-surface-900 px-3 py-1.5 text-xs text-slate-200 placeholder-slate-500 focus:border-sky-500 focus:outline-none" />
@@ -189,13 +198,34 @@
     let trafficChartInstance = null;
     let deviceChartInstance = null;
 
-    function showToast(msg, type = 'info') {
+    function showToast(msg) {
       const c = document.getElementById('toast-container');
       const el = document.createElement('div');
       el.className = 'rounded-lg border border-sky-500/40 bg-surface-800 px-3.5 py-2 text-xs text-sky-200 shadow-lg';
       el.textContent = msg;
       c.appendChild(el);
-      setTimeout(() => el.remove(), 3000);
+      setTimeout(() => el.remove(), 3200);
+    }
+
+    function setError(msg) {
+      const banner = document.getElementById('error-banner');
+      if (!msg) { banner.classList.add('hidden'); return; }
+      banner.textContent = msg;
+      banner.classList.remove('hidden');
+    }
+
+    function setStorageBadge(storage) {
+      const badge = document.getElementById('status-badge');
+      const warn = document.getElementById('storage-warning');
+      if (storage === 'upstash-redis') {
+        badge.className = 'inline-flex items-center gap-1.5 rounded-full bg-emerald-500/10 px-2.5 py-0.5 text-[11px] font-medium text-emerald-400 ring-1 ring-emerald-500/25';
+        badge.innerHTML = '<span class="h-1.5 w-1.5 rounded-full bg-emerald-400 live-dot"></span>Upstash Redis Connected';
+        warn.classList.add('hidden');
+      } else {
+        badge.className = 'inline-flex items-center gap-1.5 rounded-full bg-amber-500/10 px-2.5 py-0.5 text-[11px] font-medium text-amber-300 ring-1 ring-amber-500/25';
+        badge.innerHTML = '<span class="h-1.5 w-1.5 rounded-full bg-amber-400 live-dot"></span>Temporary /tmp Storage';
+        warn.classList.remove('hidden');
+      }
     }
 
     function maskIp(ip) {
@@ -210,49 +240,69 @@
         const hash = await window.crypto.subtle.digest('SHA-256', buf);
         return Array.from(new Uint8Array(hash)).map(b => b.toString(16).padStart(2, '0')).join('');
       }
-      return String(str.length) + 'fallback';
+      let h = 2166136261;
+      for (let i = 0; i < str.length; i++) { h ^= str.charCodeAt(i); h += (h << 1) + (h << 4) + (h << 7) + (h << 8) + (h << 24); }
+      return (h >>> 0).toString(16).padStart(8, '0');
     }
 
     async function sendSelfVisit() {
-      const ua = navigator.userAgent || '';
-      const os = /Windows NT 10/i.test(ua) ? 'Windows 10/11' : /Mac OS X/i.test(ua) ? 'macOS' : /Android/i.test(ua) ? 'Android' : /iPhone|iPad|iOS/i.test(ua) ? 'iOS' : /Linux/i.test(ua) ? 'Linux' : 'Unknown OS';
-      const browser = /Edg\//i.test(ua) ? 'Edge' : /Chrome\//i.test(ua) ? 'Chrome' : /Firefox\//i.test(ua) ? 'Firefox' : /Safari\//i.test(ua) ? 'Safari' : 'Unknown';
-      const deviceType = /Mobi|Android|iPhone/i.test(ua) ? 'Mobile' : /iPad|Tablet/i.test(ua) ? 'Tablet' : 'Desktop';
-      const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
-      const c = document.createElement('canvas'); c.width = 240; c.height = 48;
-      const ctx = c.getContext('2d'); ctx.font = '14px Arial'; ctx.fillText('SentinelTrace', 10, 20);
-      const canvasSig = c.toDataURL().slice(-48);
-      const gl = c.getContext('webgl');
-      const dbg = gl ? gl.getExtension('WEBGL_debug_renderer_info') : null;
-      const webgl = dbg ? gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) : 'Standard';
-      const raw = [ua, `${screen.width}x${screen.height}`, navigator.hardwareConcurrency || 0, tz, webgl, canvasSig].join('|');
-      const hash = await sha256Hex(raw);
-      const deviceId = 'fp_' + hash.slice(0, 16);
-      let persistentId = localStorage.getItem('sentinel_trace_persistent_device_id');
-      if (!persistentId) { persistentId = 'dev_' + hash.slice(16, 28); localStorage.setItem('sentinel_trace_persistent_device_id', persistentId); }
+      try {
+        const ua = navigator.userAgent || '';
+        const os = /Windows NT 10/i.test(ua) ? 'Windows 10/11' : /Mac OS X/i.test(ua) ? 'macOS' : /Android/i.test(ua) ? 'Android' : /iPhone|iPad|iOS/i.test(ua) ? 'iOS' : /Linux/i.test(ua) ? 'Linux' : 'Unknown OS';
+        const browser = /Edg\//i.test(ua) ? 'Edge' : /Chrome\//i.test(ua) ? 'Chrome' : /Firefox\//i.test(ua) ? 'Firefox' : /Safari\//i.test(ua) ? 'Safari' : 'Unknown';
+        const deviceType = /Mobi|Android|iPhone/i.test(ua) ? 'Mobile' : /iPad|Tablet/i.test(ua) ? 'Tablet' : 'Desktop';
+        const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+        const c = document.createElement('canvas'); c.width = 240; c.height = 48;
+        const ctx = c.getContext('2d'); ctx.font = '14px Arial'; ctx.fillText('SentinelTrace', 10, 20);
+        const canvasSig = c.toDataURL().slice(-48);
+        const gl = c.getContext('webgl');
+        const dbg = gl ? gl.getExtension('WEBGL_debug_renderer_info') : null;
+        const webgl = dbg ? gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) : 'Standard';
+        const raw = [ua, `${screen.width}x${screen.height}`, navigator.hardwareConcurrency || 0, tz, webgl, canvasSig].join('|');
+        const hash = await sha256Hex(raw);
+        const deviceId = 'fp_' + hash.slice(0, 16);
+        let persistentId = null;
+        try {
+          persistentId = localStorage.getItem('sentinel_trace_persistent_device_id');
+          if (!persistentId) { persistentId = 'dev_' + hash.slice(16, 28); localStorage.setItem('sentinel_trace_persistent_device_id', persistentId); }
+        } catch (e) { persistentId = 'dev_' + hash.slice(16, 28); }
 
-      await fetch('/api/collect', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          deviceId, persistentId, os, browser, deviceType,
-          screen: `${screen.width}×${screen.height} (@${window.devicePixelRatio || 1}x)`,
-          cores: String(navigator.hardwareConcurrency || 'N/A'),
-          memory: navigator.deviceMemory ? `${navigator.deviceMemory} GB` : 'N/A',
-          timezone: tz, language: navigator.language || 'en-US',
-          network: navigator.connection ? `${navigator.connection.effectiveType} (${navigator.connection.downlink} Mbps)` : 'Standard',
-          webglRenderer: String(webgl), canvasHash: canvasSig.slice(0, 16),
-          page: location.pathname, referrer: document.referrer || 'Direct',
-        }),
-      });
-      await loadFromServer();
-      showToast('Recorded visit to SQLite backend');
+        const res = await fetch('/api/collect', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            deviceId, persistentId, os, browser, deviceType,
+            screen: `${screen.width}×${screen.height} (@${window.devicePixelRatio || 1}x)`,
+            cores: String(navigator.hardwareConcurrency || 'N/A'),
+            memory: navigator.deviceMemory ? `${navigator.deviceMemory} GB` : 'N/A',
+            timezone: tz, language: navigator.language || 'en-US',
+            network: navigator.connection ? `${navigator.connection.effectiveType || 'net'} (${navigator.connection.downlink || '?'} Mbps)` : 'Standard',
+            webglRenderer: String(webgl), canvasHash: canvasSig.slice(0, 16),
+            page: location.pathname, referrer: document.referrer || 'Direct',
+          }),
+        });
+        if (!res.ok) throw new Error(`POST /api/collect failed (${res.status})`);
+        const saved = await res.json();
+        setStorageBadge(saved.storage);
+        await loadFromServer();
+        showToast(`Recorded ${saved.ip} (${saved.city}, ${saved.countryCode})`);
+      } catch (err) {
+        setError(`Could not record visit: ${err.message}`);
+      }
     }
 
     async function loadFromServer() {
-      const [vRes, bRes] = await Promise.all([fetch('/api/visits'), fetch('/api/blocklist')]);
-      visits = await vRes.json();
-      blocklist = await bRes.json();
+      try {
+        const [vRes, bRes] = await Promise.all([fetch('/api/visits'), fetch('/api/blocklist')]);
+        if (!vRes.ok) throw new Error(`/api/visits returned ${vRes.status}`);
+        const vData = await vRes.json();
+        visits = Array.isArray(vData) ? vData : (vData.visits || []);
+        if (vData.storage) setStorageBadge(vData.storage);
+        blocklist = bRes.ok ? await bRes.json() : [];
+        setError(null);
+      } catch (err) {
+        setError(`API connection error: ${err.message}. Verify your Vercel deployment includes the /api folder.`);
+      }
       renderAll();
     }
 
@@ -287,7 +337,7 @@
           <td class="px-4 py-3 font-mono text-[11px] text-indigo-300">${v.deviceId}</td>
           <td class="px-4 py-3"><div>${v.os} · ${v.browser}</div><div class="text-[11px] text-slate-400">${v.deviceType} · ${v.screen || ''}</div></td>
           <td class="px-4 py-3 font-mono text-[11px] text-slate-300">${v.page}</td>
-          <td class="px-4 py-3"><span class="rounded-full px-2 py-0.5 text-[11px] ${badge[v.riskLevel]}">${v.riskLevel.toUpperCase()} (${v.riskScore})</span></td>
+          <td class="px-4 py-3"><span class="rounded-full px-2 py-0.5 text-[11px] ${badge[v.riskLevel] || badge.low}">${(v.riskLevel || 'low').toUpperCase()} (${v.riskScore || 0})</span></td>
           <td class="px-4 py-3 text-right"><button class="rounded bg-surface-900 px-2.5 py-1 text-[11px] text-sky-300 ring-1 ring-slate-700">Inspect</button></td>
         `;
         tr.onclick = () => openModal(v);
@@ -317,14 +367,15 @@
       trafficChartInstance = new Chart(document.getElementById('trafficChart'), {
         type: 'bar',
         data: { labels, datasets: [{ label: 'Total', data: totals, backgroundColor: 'rgba(56,189,248,0.7)', borderRadius: 6 }, { label: 'Risk', data: risks, backgroundColor: 'rgba(244,63,94,0.75)', borderRadius: 6 }] },
-        options: { responsive: true, maintainAspectRatio: false, scales: { y: { beginAtZero: true, ticks: { stepSize: 1 } } } },
+        options: { responsive: true, maintainAspectRatio: false, scales: { y: { beginAtZero: true, ticks: { stepSize: 1, color: '#64748b' }, grid: { color: 'rgba(148,163,184,0.08)' } }, x: { ticks: { color: '#64748b' }, grid: { display: false } } } },
       });
       const osCounts = {}; visits.forEach(v => { osCounts[v.os] = (osCounts[v.os] || 0) + 1; });
+      const osLabels = Object.keys(osCounts);
       if (deviceChartInstance) deviceChartInstance.destroy();
       deviceChartInstance = new Chart(document.getElementById('deviceChart'), {
         type: 'doughnut',
-        data: { labels: Object.keys(osCounts), datasets: [{ data: Object.values(osCounts), backgroundColor: ['#38bdf8','#818cf8','#10b981','#f59e0b','#f43f5e'], borderWidth: 0 }] },
-        options: { responsive: true, maintainAspectRatio: false, cutout: '65%' },
+        data: { labels: osLabels.length ? osLabels : ['No Visits'], datasets: [{ data: osLabels.length ? Object.values(osCounts) : [1], backgroundColor: osLabels.length ? ['#38bdf8','#818cf8','#10b981','#f59e0b','#f43f5e'] : ['#1e293b'], borderWidth: 0 }] },
+        options: { responsive: true, maintainAspectRatio: false, cutout: '65%', plugins: { legend: { position: 'bottom', labels: { color: '#94a3b8' } } } },
       });
     }
 
@@ -349,7 +400,7 @@
     }
 
     async function deleteRule(id) {
-      await fetch(`/api/blocklist/${id}`, { method: 'DELETE' });
+      await fetch(`/api/blocklist?id=${encodeURIComponent(id)}`, { method: 'DELETE' });
       await loadFromServer();
       showToast('Rule removed');
     }
@@ -377,6 +428,10 @@
     window.addEventListener('load', async () => {
       if (window.lucide) lucide.createIcons();
       await loadFromServer();
+      if (!sessionStorage.getItem('sentinel_auto_recorded')) {
+        sessionStorage.setItem('sentinel_auto_recorded', '1');
+        await sendSelfVisit();
+      }
       setInterval(loadFromServer, 5000);
     });
   </script>

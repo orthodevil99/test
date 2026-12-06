@@ -1,18 +1,13 @@
-# SentinelTrace — Vercel Serverless Deployment
+# SentinelTrace — Vercel Ready (Node.js Serverless + Upstash Redis)
 
-## 1. Deploy to Vercel (2 Minutes)
-1. Extract this folder and push it to a GitHub repo (or run `npx vercel` inside the folder).
-2. Vercel automatically detects `vercel.json`, `requirements.txt`, `api/index.py`, and `public/`.
-3. Once deployed, open:
-   - **Dashboard**: `https://your-app.vercel.app/`
-   - **Device Probe URL (test on phones/other PCs)**: `https://your-app.vercel.app/track`
+## Why Your Previous Deploy Showed 0 Visits
+1. **Serverless `/tmp` isn't shared across devices**: On Vercel, your phone and PC often hit different serverless instances, so `/tmp` SQLite resets or doesn't sync between devices.
+2. **Python runtime routing**: Switching to zero-dependency Node.js Serverless Functions (`api/*.js`) deploys in ~10 seconds with zero Python build issues.
 
-## 2. Optional: Persistent Storage Across Cold Starts (Recommended)
-By default, this app uses `/tmp/sentinel_telemetry.db` so it works immediately with zero setup, though `/tmp` resets on serverless cold starts.
-For permanent multi-device storage on Vercel:
-1. In your Vercel project dashboard, go to **Storage → Create → Upstash Redis** (or Vercel KV) and connect it.
-2. Vercel automatically injects `KV_REST_API_URL` and `KV_REST_API_TOKEN` (or `UPSTASH_REDIS_REST_URL` / `UPSTASH_REDIS_REST_TOKEN`).
-3. Redeploy—`api/index.py` detects those env vars automatically and switches to persistent Redis storage!
-
-## 3. Vercel Edge Geo-Location
-On Vercel, `api/index.py` automatically reads `x-vercel-forwarded-for`, `x-vercel-ip-city`, `x-vercel-ip-country`, and coordinates from Vercel's Edge headers, plus ISP/ASN enrichment via `ipapi.co`.
+## Deploy & Connect Multi-Device Storage (2 Minutes)
+1. Upload/push the contents of `sentineltrace-vercel/` to GitHub and deploy on Vercel.
+2. **Enable Multi-Device Sync (Free)**:
+   - Open your project in the **Vercel Dashboard** → **Storage** tab → **Create Database** → choose **Upstash Redis** (Free tier) and connect it to your project.
+   - Click **Redeploy** so the `KV_REST_API_URL` / `UPSTASH_REDIS_REST_URL` env vars take effect.
+3. Open `https://your-app.vercel.app/` on your PC (it auto-records your PC on load and shows a green **Upstash Redis Connected** badge).
+4. Open `https://your-app.vercel.app/track` on your phone or second device — it will appear on your PC dashboard within 5 seconds!
